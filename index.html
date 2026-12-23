@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co; object-src 'none'; base-uri 'none'; form-action 'self'">
+<title>App da Fazenda</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="style.css">
+<link rel="manifest" href="manifest.webmanifest"><link rel="icon" href="icone-192.png"><link rel="apple-touch-icon" href="icone-180.png"><meta name="theme-color" content="#7b2d1b"><meta name="mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Fazenda">
+</head><body>
+<div id="app">
+  <nav id="lado" aria-label="Seções"></nav>
+  <div id="corpo">
+    <header id="topo"><h1 id="titulo">App da Fazenda</h1><span id="sync" role="status"></span><button class="pri" data-a="lancar">Lançar</button></header>
+    <main id="tela"><p class="vazio">Abrindo os dados da fazenda…</p></main>
+  </div>
+  <nav id="pe" aria-label="Atalhos"></nav>
+</div>
+<div id="dialogos"></div><div id="aviso" role="status" aria-live="polite"></div>
+<script src="config.js"></script><script src="lib/supabase.js"></script><script src="banco.js"></script><script src="core.js"></script><script src="app.js"></script>
+</body></html>

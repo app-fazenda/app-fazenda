@@ -1,1 +1,9 @@
-# app-fazenda
+# App da Fazenda
+
+Aplicativo pessoal de gestão agrícola, instalável e com uso sem internet. Os dados ficam no Supabase e em cada aparelho, nunca neste repositório.
+
+- `core.js`: cálculos de estoque, contas e custos
+- `app.js`: telas
+- `banco.js`: banco local e sincronização
+- `config.js`: endereço do projeto e chave publicável (pública por definição)
+- `supabase/banco.sql`: tabelas e funções do banco
