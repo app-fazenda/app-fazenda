@@ -66,7 +66,7 @@ begin
     begin
       v_op := (x ->> 'op')::uuid; v_col := x ->> 'col'; v_id := x ->> 'id'; v_dados := x -> 'dados';
       if v_op is null or v_col is null or v_id is null
-         or v_col <> all (array['config','talhoes','lavouras','itens','pessoas','maquinas','contas','compras','pedidos','ajustes','atividades','chuvas','abastecimentos','manutencoes','cargas','quebras','vendas','lancamentos','baixas','extratos','mapas','auditoria'])
+         or v_col <> all (array['config','talhoes','lavouras','itens','pessoas','maquinas','contas','compras','pedidos','ajustes','atividades','chuvas','abastecimentos','manutencoes','cargas','quebras','vendas','lancamentos','baixas','extratos','mapas','auditoria','orcamentos'])
          or v_id !~ '^[A-Za-z0-9_.~:@+-]{1,200}$'
          or jsonb_typeof(v_dados) is distinct from 'object'
          or octet_length(v_dados::text) > 262144 then

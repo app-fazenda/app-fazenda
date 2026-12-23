@@ -1,9 +1,21 @@
 /* Motor de cálculo do App da Fazenda. Sem tela e sem banco: recebe os registros (S) e devolve saldos, contas e custos.
    Nada calculado aqui é gravado, exceto a foto do custo no fechamento da lavoura. */
 const Core = (() => {
-  const CATS_INSUMO = ['Sementes', 'Fertilizantes', 'Defensivos', 'Biológicos', 'Combustível', 'Peças', 'Outros insumos'];
-  const CATS_COE = ['Sementes', 'Fertilizantes', 'Defensivos', 'Biológicos', 'Outros insumos', 'Máquinas', 'Serviços', 'Mão de obra', 'Energia', 'Despesas gerais'];
-  const CATS_LANC = ['Serviços', 'Mão de obra', 'Energia', 'Manutenção', 'Despesas gerais', 'Impostos e taxas', 'Arrendamento', 'Máquina ou benfeitoria', 'Venda de gado', 'Outros'];
+  /* seções, classes e categorias da planilha "Plan vs Realizado" */
+  const SECOES = ['Preparo de solo', 'Plantio: semente e tratamento', 'Adubação de plantio', 'Adubação de cobertura', 'Defensivos', 'Colheita', 'Irrigação', 'Outros'];
+  const CLASSES = ['Semente', 'Tratamento de semente', 'Fertilizante', 'Herbicida', 'Inseticida', 'Fungicida', 'Foliar/Nutrição', 'Adjuvante', 'Combustível', 'Outros insumos'];
+  const CLASSES_LINHA = ['Operação de trator', ...CLASSES.filter(c => c !== 'Combustível'), 'Mão de obra', 'Pessoal fixo', 'Colheita', 'Irrigação', 'Outros'];
+  const DEFENSIVOS = ['Herbicida', 'Inseticida', 'Fungicida', 'Foliar/Nutrição', 'Adjuvante'];
+  const CAT = { 'Semente': 'Sementes e tratamento', 'Tratamento de semente': 'Sementes e tratamento', 'Fertilizante': 'Fertilizantes', 'Herbicida': 'Herbicidas', 'Inseticida': 'Inseticidas', 'Fungicida': 'Fungicidas', 'Foliar/Nutrição': 'Foliares e nutrição', 'Adjuvante': 'Adjuvantes', 'Operação de trator': 'Operações de trator', 'Colheita': 'Colheita', 'Mão de obra': 'Mão de obra (diaristas)', 'Pessoal fixo': 'Pessoal fixo', 'Irrigação': 'Irrigação' };
+  const CATS_COE = ['Operações de trator', 'Sementes e tratamento', 'Fertilizantes', 'Herbicidas', 'Inseticidas', 'Fungicidas', 'Foliares e nutrição', 'Adjuvantes', 'Colheita', 'Mão de obra (diaristas)', 'Pessoal fixo', 'Irrigação', 'Outros'];
+  const CATS_LANC = ['Colheita', 'Mão de obra', 'Pessoal fixo', 'Energia', 'Manutenção do pivô', 'Serviços', 'Frete', 'Manutenção', 'Despesas gerais', 'Impostos e taxas', 'Arrendamento', 'Máquina ou benfeitoria', 'Venda de gado', 'Outros'];
+  const LANC = { 'Colheita': ['Colheita', 5], 'Frete': ['Colheita', 5], 'Mão de obra': ['Mão de obra', 7], 'Pessoal fixo': ['Pessoal fixo', 7], 'Energia': ['Irrigação', 6], 'Manutenção do pivô': ['Irrigação', 6] };
+  const secLanc = cat => SECOES[(LANC[cat] || ['', 7])[1]];
+  const etapaDe = tipo => SECOES[{ 'Preparo do solo': 0, 'Plantio': 1, 'Adubação': 3, 'Fertirrigação': 3, 'Pulverização': 4, 'Quimigação': 4, 'Capina': 4, 'Colheita': 5, 'Irrigação': 6 }[tipo] ?? 7];
+  const classeItem = i => i?.classe || { 'Sementes': 'Semente', 'Fertilizantes': 'Fertilizante', 'Combustível': 'Combustível' }[i?.categoria] || 'Outros insumos';
+  const secInsumo = (classe, etapa) => classe === 'Fertilizante' ? SECOES[etapa === SECOES[1] || etapa === SECOES[2] ? 2 : 3] : classe === 'Semente' || classe === 'Tratamento de semente' ? SECOES[1] : DEFENSIVOS.includes(classe) ? SECOES[4] : etapa;
+  /* hora do trator como na planilha: litros/h x preço do diesel + % de manutenção */
+  const horaTrator = (l, p = '') => +l['trLh' + p] > 0 && +l['trDiesel' + p] > 0 ? l['trLh' + p] * l['trDiesel' + p] * (1 + (+l['trManut' + p] || 0) / 100) : null;
   const r2 = x => { const s = x < 0 ? -1 : 1; return s * Math.round(Math.abs(x) * 100 + 1e-7) / 100; };
   const vivos = a => (a || []).filter(x => !x.cancelado);
   const soma = (a, f) => a.reduce((t, x) => t + (+f(x) || 0), 0);
@@ -24,25 +36,31 @@ const Core = (() => {
       c.itens.forEach((i, n) => i.itemId && ev.push({ d: c.data, o: 0, id: c.id + n, item: i.itemId, q: +i.qtd, v: +i.valor + (base ? (+c.frete || 0) * i.valor / base : 0), lote: i.lote, validade: i.validade, local: c.local, tipo: 'Compra', ref: c.id }));
     }
     for (const a of vivos(S.ajustes)) ev.push({ d: a.data, o: a.qtd >= 0 ? 0 : 1, id: a.id, item: a.itemId, q: +a.qtd, v: a.qtd > 0 && a.custo != null && a.custo !== '' ? a.qtd * a.custo : null, lote: a.lote, validade: a.validade, local: a.local, tipo: a.motivo || 'Ajuste', ref: a.id });
-    for (const a of vivos(S.atividades)) (a.insumos || []).forEach((i, n) => i.itemId && ev.push({ d: a.data, o: 1, id: a.id + n, item: i.itemId, q: -i.qtd, tipo: a.tipo, ref: a.id, lav: a.lavouraId }));
+    for (const a of vivos(S.atividades)) (a.insumos || []).forEach((i, n) => i.itemId && ev.push({ d: a.data, o: 1, id: a.id + n, n, item: i.itemId, q: -i.qtd, tipo: a.titulo || a.tipo, ref: a.id, lav: a.lavouraId }));
     for (const a of vivos(S.abastecimentos)) if (a.itemId) ev.push({ d: a.data, o: 1, id: a.id, item: a.itemId, q: -a.litros, tipo: 'Abastecimento', ref: a.id });
     ev.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.o - b.o || (a.id < b.id ? -1 : 1));
-    const itens = {}, saida = {};
+    const itens = {}, saida = {}, pend = {};
     for (const e of ev) {
       const t = itens[e.item] ??= { saldo: 0, medio: 0, movs: [], lotes: [], negativo: false };
+      const pe = pend[e.item] ??= [];
       if (e.q >= 0) {
-        const v = e.v == null ? e.q * t.medio : e.v;
-        if (e.q > 0) t.medio = t.saldo > 0 ? (t.saldo * t.medio + v) / (t.saldo + e.q) : v / e.q;
+        const v = e.v == null ? e.q * t.medio : e.v, un = e.q > 0 ? v / e.q : 0;
+        let resta = e.q; // produto usado antes de a nota sair: a compra que cobre a falta dá o preço
+        while (pe.length && resta > 1e-9) { const p = pe[0], x = Math.min(p.q, resta); p.reg.valor += x * (un - p.prov); if (e.v == null) p.reg.semPreco = true; else p.reg.semPreco = false; p.q -= x; resta -= x; if (p.q < 1e-9) pe.shift(); }
+        if (e.q > 0) t.medio = t.saldo > 0 ? (t.saldo * t.medio + v) / (t.saldo + e.q) : un;
+        if (e.q > 0 && e.v == null && !t.medio) t.semPreco = true; else if (e.v > 0) t.semPreco = false;
         t.saldo += e.q; e.valor = v;
         t.lotes.push({ lote: e.lote || '', validade: e.validade || '', local: e.local || '', qtd: e.q });
       } else {
-        e.valor = e.q * t.medio; t.saldo += e.q;
-        (saida[e.ref] ??= []).push({ item: e.item, q: -e.q, valor: -e.valor });
+        const q = -e.q, a = Math.min(q, Math.max(0, t.saldo)), falta = q - a, reg = { item: e.item, n: e.n, q, valor: q * t.medio, semPreco: !!t.semPreco || (falta > 1e-9 && !t.medio) };
+        if (falta > 1e-9) pe.push({ reg, q: falta, prov: t.medio });
+        t.saldo += e.q; e.reg = reg; (saida[e.ref] ??= []).push(reg);
       }
       if (Math.abs(t.saldo) < 1e-6) t.saldo = 0;
       e.saldo = t.saldo; t.movs.push(e);
     }
     for (const t of Object.values(itens)) {
+      for (const m of t.movs) if (m.reg) m.valor = -m.reg.valor;
       t.valor = Math.max(0, t.saldo) * t.medio; t.negativo = t.saldo < 0;
       let gasto = soma(t.lotes, l => l.qtd) - Math.max(0, t.saldo);
       t.lotes.sort((a, b) => (a.validade || '9') < (b.validade || '9') ? -1 : 1);
@@ -58,8 +76,8 @@ const Core = (() => {
     const t = [], pg = {};
     for (const b of vivos(S.baixas)) (pg[b.ref] ??= []).push(b);
     const add = (tipo, col, o, p, desc, pessoaId, centro) => {
-      const key = `${col}/${o.id}/${p.id}`, bs = pg[key] || [], pago = r2(soma(bs, b => b.valor));
-      t.push({ key, tipo, col, id: o.id, desc, pessoaId, venc: p.venc, valor: r2(+p.valor), pago, aberto: r2(p.valor - pago), baixas: bs, data: o.data, centro, doc: o.numero || '' });
+      const key = `${col}/${o.id}/${p.id}`, bs = pg[key] || [], pago = o.quitado ? r2(+p.valor) : r2(soma(bs, b => b.valor));
+      t.push({ key, tipo, col, id: o.id, desc, pessoaId, venc: p.venc, valor: r2(+p.valor), pago, aberto: r2(p.valor - pago), baixas: bs, quitado: !!o.quitado, data: o.data, centro, doc: o.numero || '' });
     };
     const n = (o, i) => o.parcelas.length > 1 ? ` (${i + 1}/${o.parcelas.length})` : '';
     for (const c of vivos(S.compras)) (c.parcelas || []).forEach((p, i) => add('pagar', 'compras', c, p, `Compra${c.numero ? ' NF ' + c.numero : ''}${n(c, i)}`, c.pessoaId, 'Insumos'));
@@ -98,6 +116,7 @@ const Core = (() => {
     const l = [];
     if (m.horimetro != null && m.horimetro !== '') l.push({ d: m.horimetroData || m.dataCompra || '1900-01-01', h: +m.horimetro });
     for (const c of ['abastecimentos', 'manutencoes']) for (const a of vivos(S[c])) if (a.maquinaId === m.id && a.horimetro) l.push({ d: a.data, h: +a.horimetro });
+    for (const a of vivos(S.atividades)) if (a.maquinaId === m.id) { if (a.hIni) l.push({ d: a.data, h: +a.hIni }); if (a.hFim) l.push({ d: a.dataFim || a.data, h: +a.hFim }); }
     return l.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.h - b.h);
   }
   const depHora = m => m.vidaUtil > 0 ? Math.max(0, (m.valor || 0) - (m.residual || 0)) / m.vidaUtil : 0;
@@ -169,34 +188,66 @@ const Core = (() => {
     return { out, sobra };
   }
 
-  /* ---------- custo da lavoura ---------- */
+  /* ---------- linhas realizadas: cada operação, insumo e gasto da lavoura ---------- */
+  function linhas(S, E, R, lav, hoje) {
+    const out = [], item = Object.fromEntries((S.itens || []).map(i => [i.id, i])), at = vivos(S.atividades).filter(a => a.lavouraId === lav.id), hm = {}, fixa = horaTrator(lav);
+    const datas = at.map(a => a.data).sort(), de = lav._fechando && datas.length ? datas[0] : maisMeses(hoje, -12);
+    for (const a of at) {
+      const etapa = a.etapa || etapaDe(a.tipo), ins = (a.insumos || []).map((x, n) => ({ x, n, classe: x.classe || classeItem(item[x.itemId]) }));
+      const m = a.maquinaId && a.horas > 0 && (S.maquinas || []).find(q => q.id === a.maquinaId);
+      if (m) { const h = hm[m.id] ??= horaMaquina(S, E, m, de, hoje); out.push({ secao: etapa, classe: 'Operação de trator', desc: 'Trator: ' + (a.titulo || a.tipo), un: 'h', qtd: +a.horas, valor: a.horas * (fixa ?? h.op), dep: a.horas * h.dep, orcId: a.orcId, data: a.data, ref: 'atividades:' + a.id, rateio: [...new Set(ins.map(i => i.classe).filter(c => DEFENSIVOS.includes(c) && c !== 'Adjuvante'))] }); }
+      for (const { x, n, classe } of ins) { const e = (E.saida[a.id] || []).find(q => q.n === n); out.push({ secao: secInsumo(classe, etapa), classe, desc: item[x.itemId]?.nome || 'Insumo', un: item[x.itemId]?.unidade || '', qtd: +x.qtd, valor: e?.valor || 0, semPreco: !!e?.semPreco && !(e.valor > 0), itemId: x.itemId, orcId: x.orcId, data: a.data, ref: 'atividades:' + a.id }); }
+    }
+    for (const x of R.out[lav.id] || []) {
+      const l = S.lancamentos.find(q => q.id === x.ref); if (!l) continue;
+      const dir = l.centro === 'lavoura', cat = l.centro === 'pivo' ? 'Energia' : l.centro === 'mao' ? 'Pessoal fixo' : dir ? l.categoria : 'Outros', secao = dir && l.etapa || secLanc(cat);
+      out.push({ secao, classe: cat === 'Serviços' && secao === SECOES[5] ? 'Colheita' : (LANC[cat] || ['Outros'])[0], desc: l.descricao, un: dir ? l.un || 'R$' : 'rateio', qtd: dir ? +l.qtd || (l.un ? 0 : 1) : 1, valor: x.valor, orcId: dir ? l.orcId : null, data: l.data, ref: 'lancamentos:' + l.id });
+    }
+    return out;
+  }
+  /* soma por categoria; o trator das pulverizações é dividido entre as classes aplicadas (adjuvante não recebe) */
+  function porCategoria(ls) {
+    const c = {}, trat = {}, add = (k, v) => c[k] = (c[k] || 0) + v;
+    for (const l of ls) if (l.classe === 'Operação de trator' && l.secao === SECOES[4] && l.rateio?.length) for (const k of l.rateio) { add(CAT[k], l.valor / l.rateio.length); trat[k] = (trat[k] || 0) + l.valor / l.rateio.length; } else add(CAT[l.classe] || 'Outros', l.valor);
+    return { cats: c, trat };
+  }
+  function orcado(S, lav) {
+    const h = horaTrator(lav, 'P') ?? horaTrator(lav) ?? 0, ls = vivos(S.orcamentos).filter(o => o.lavouraId === lav.id).map(o => { const un = o.classe === 'Operação de trator' && (o.unit === '' || o.unit == null) ? h : +o.unit || 0; return { ...o, unit: un, qtd: +o.qtd || 0, valor: (+o.qtd || 0) * un }; }).sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+    for (const l of ls) if (l.classe === 'Operação de trator') l.rateio = [...new Set(ls.filter(q => q.op && q.op === l.op && DEFENSIVOS.includes(q.classe) && q.classe !== 'Adjuvante').map(q => q.classe))];
+    return ls;
+  }
   function custo(S, E, R, lav, hoje, cfg = {}) {
     if (lav.fechamento) return { ...lav.fechamento, fechada: true };
-    const c = {}, item = Object.fromEntries((S.itens || []).map(i => [i.id, i])), at = vivos(S.atividades).filter(a => a.lavouraId === lav.id);
-    const add = (k, v) => c[k] = (c[k] || 0) + v;
-    const datas = at.map(a => a.data).sort(), fechar = !!lav._fechando;
-    const de = fechar && datas.length ? datas[0] : maisMeses(hoje, -12), ate = hoje, hm = {};
-    let dep = 0;
-    for (const a of at) {
-      for (const x of E.saida[a.id] || []) { const k = item[x.item]?.categoria; add(CATS_COE.includes(k) ? k : 'Outros insumos', x.valor); }
-      const m = a.maquinaId && a.horas > 0 && (S.maquinas || []).find(q => q.id === a.maquinaId);
-      if (m) { const h = hm[m.id] ??= horaMaquina(S, E, m, de, ate); add('Máquinas', a.horas * h.op); dep += a.horas * h.dep; }
-    }
-    for (const x of R.out[lav.id] || []) add(x.cat, x.valor);
-    const coe = soma(Object.values(c), v => v), cot = coe + dep;
+    const ls = linhas(S, E, R, lav, hoje), { cats } = porCategoria(ls), dep = soma(ls, l => l.dep);
+    const coe = soma(ls, l => l.valor), cot = coe + dep;
     const meses = lav.plantio ? Math.max(0, (dia(lav.fim || hoje) - dia(lav.plantio)) / 30.4) : 0;
     const terra = (+lav.terraHa || 0) * lav.area, capital = coe / 2 * (+cfg.taxaCapital || 0) / 100 * meses / 12, ct = cot + terra + capital;
-    const sacas = graos(S, lav.id).sacas, ha = +lav.area || 0;
-    return { cats: c, coe, dep, cot, terra, capital, ct, sacas, area: ha, fechada: false };
+    return { cats, coe, dep, cot, terra, capital, ct, sacas: graos(S, lav.id).sacas, area: +lav.area || 0, linhas: ls, fechada: false };
   }
   function resultado(S, lav, k) {
-    const vs = vivos(S.vendas).filter(v => v.lavouraId === lav.id), sv = soma(vs, v => v.sacas), rv = soma(vs, v => v.sacas * v.preco);
-    const pm = sv ? rv / sv : null, pr = pm ?? (+lav.precoRef || null), sc = k.sacas, prod = k.area ? sc / k.area : 0, coeHa = k.area ? k.cot / k.area : 0;
+    const vs = vivos(S.vendas).filter(v => v.lavouraId === lav.id), sv = soma(vs, v => v.sacas), rv = soma(vs, v => v.sacas * v.preco * (1 - (+v.funrural || 0) / 100));
+    const inf = +lav.precoReal > 0 ? lav.precoReal * (1 - (+lav.descVenda || 0) / 100) : null, pm = sv ? rv / sv : null, pr = pm ?? inf ?? (+lav.precoRef || null), sc = k.sacas, prod = k.area ? sc / k.area : 0, coeHa = k.area ? k.cot / k.area : 0;
     return {
-      sacasHa: prod, custoHa: coeHa, custoSaca: sc > 0 ? k.cot / sc : null, precoMedio: pm, preco: pr, vendidas: sv,
+      sacasHa: prod, custoHa: coeHa, custoSaca: sc > 0 ? k.cot / sc : null, precoMedio: pm ?? inf, preco: pr, vendidas: sv,
       margemHa: pr != null && sc > 0 ? prod * pr - coeHa : null, equilibrio: pr ? coeHa / pr : null,
       esperado: !sc && lav.metaSacas ? k.area && k.cot / (lav.metaSacas * k.area) : null
     };
+  }
+  /* ---------- a planilha: orçado e realizado lado a lado ---------- */
+  const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  function planilha(S, lav, k) {
+    const P = orcado(S, lav), L = k.linhas || [], aR = +lav.area || 0, aP = +lav.areaPlan || aR, por = new Map(P.map(p => [p.id, []])), soltas = [];
+    for (const l of L) if (l.orcId && por.has(l.orcId)) por.get(l.orcId).push(l); else soltas.push(l);
+    const livres = [];
+    for (const l of soltas) { const p = P.find(p => !por.get(p.id).length && p.secao === l.secao && p.un === l.un && (l.itemId ? p.itemId === l.itemId : l.classe !== 'Operação de trator' && norm(p.desc) === norm(l.desc))); p ? por.get(p.id).push(l) : livres.push(l); }
+    const mk = (p, ls) => { const q = soma(ls, l => l.qtd), v = soma(ls, l => l.valor), b = p || ls[0]; return { id: p?.id, secao: b.secao, desc: b.desc, classe: b.classe, un: b.un, data: ls[0]?.data || b.data || '', op: p?.op, obs: p?.obs || '', ls, semPreco: ls.some(l => l.semPreco), naoOrcada: !p, rateioR: ls[0]?.rateio || [], rateioP: p?.rateio || [], ordem: p ? p.ordem || 0 : null, r: { qtd: q, dose: aR ? q / aR : 0, unit: q ? v / q : 0, ha: aR ? v / aR : 0, total: v }, p: p ? { qtd: p.qtd, dose: aP ? p.qtd / aP : 0, unit: p.unit, ha: aP ? p.valor / aP : 0, total: p.valor } : { qtd: 0, dose: 0, unit: 0, ha: 0, total: 0 } }; };
+    const rows = [...P.map(p => mk(p, por.get(p.id))), ...livres.map(l => mk(null, [l]))];
+    const secoes = SECOES.map(nome => { const rs = rows.filter(r => r.secao === nome).sort((a, b) => a.ordem != null && b.ordem != null ? a.ordem - b.ordem : a.data < b.data ? -1 : a.data > b.data ? 1 : 0); return { nome, rows: rs, r: soma(rs, x => x.r.total), p: soma(rs, x => x.p.total) }; }).filter(s => s.rows.length);
+    const cr = porCategoria(L), cp = porCategoria(P), tR = soma(secoes, s => s.r), tP = soma(secoes, s => s.p);
+    const defs = DEFENSIVOS.map(c => { const pr = soma(L.filter(l => l.classe === c), l => l.valor), pp = soma(P.filter(l => l.classe === c), l => l.valor); return { classe: c, prodR: pr, tratR: cr.trat[c] || 0, prodP: pp, tratP: cp.trat[c] || 0 }; }).filter(d => d.prodR || d.prodP);
+    const res = resultado(S, lav, k), meses = +lav.meses || (lav.plantio && lav.fim ? (dia(lav.fim) - dia(lav.plantio)) / 30.4 : 0);
+    const sim = (custo, ha, sc, preco) => { const rec = sc * (preco || 0), lu = rec - custo; return { custo, receita: rec, lucro: lu, pct: custo ? lu / custo : 0, mes: meses ? lu / meses : 0, ha: ha ? custo / ha : 0, saca: sc ? custo / sc : 0, eq: preco && ha ? custo / ha / preco : 0, prod: ha ? sc / ha : 0, preco: preco || 0, sacas: sc }; };
+    return { ordemCats: CATS_COE, catDe: x => x.classe === 'Operação de trator' && x.secao === SECOES[4] && (x.rateioR.length || x.rateioP.length) ? null : CAT[x.classe] || 'Outros', secoes, rows, defs, catsR: cr.cats, catsP: cp.cats, tR, tP, aR, aP, meses, temOrc: P.length > 0, R: sim(tR, aR, k.sacas, res.precoMedio), P: sim(tP, aP, (+lav.metaSacas || 0) * aP, +lav.precoRef || 0) };
   }
 
   /* ---------- alertas agronômicos ---------- */
@@ -207,7 +258,7 @@ const Core = (() => {
     for (const i of a.insumos || []) {
       const it = item[i.itemId]; if (!it) continue;
       if (moa(i)) {
-        const u = ant.find(x => (x.insumos || []).some(q => item[q.itemId]?.categoria === it.categoria && moa(q)));
+        const u = ant.find(x => (x.insumos || []).some(q => classeItem(item[q.itemId]) === classeItem(it) && moa(q)));
         if (u && u.insumos.some(q => moa(q) === moa(i))) out.push(`${it.nome}: mesmo grupo de modo de ação (${it.moa}) da aplicação de ${u.data.split('-').reverse().join('/')}.`);
       }
     }
@@ -282,6 +333,6 @@ const Core = (() => {
     }
     return r2(v);
   };
-  return { CATS_INSUMO, CATS_COE, CATS_LANC, r2, vivos, soma, dia, maisDias, maisMeses, estoque, titulos, valorEntrega, caixaBaixa, saldos, fluxo, leituras, depHora, horaMaquina, manutencoesDevidas, liquido, graos, rateios, custo, resultado, alertasAtividade, carencia, parcelar, lerNFe, fatorEmbalagem, lerOFX, conciliar, livroCaixa, receitaBruta };
+  return { SECOES, CLASSES, CLASSES_LINHA, DEFENSIVOS, CAT, LANC, secLanc, etapaDe, classeItem, secInsumo, horaTrator, linhas, porCategoria, orcado, planilha, CATS_COE, CATS_LANC, r2, vivos, soma, dia, maisDias, maisMeses, estoque, titulos, valorEntrega, caixaBaixa, saldos, fluxo, leituras, depHora, horaMaquina, manutencoesDevidas, liquido, graos, rateios, custo, resultado, alertasAtividade, carencia, parcelar, lerNFe, fatorEmbalagem, lerOFX, conciliar, livroCaixa, receitaBruta };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
