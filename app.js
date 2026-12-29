@@ -158,7 +158,7 @@ function doOrc(a) {
 }
 const CENTROS = [['lavoura', 'Uma lavoura'], ['geral', 'Fazenda em geral (rateia por área e dias)'], ['pivo', 'Energia do pivô (rateia por kWh ou mm)'], ['mao', 'Mão de obra (rateia por horas)'], ['maquina', 'Uma máquina'], ['pecuaria', 'Pecuária'], ['investimento', 'Investimento (só caixa)'], ['pessoal', 'Pessoal (fora da fazenda)']];
 const F = {
-  talhoes: { titulo: 'Talhão', campos: () => [{ k: 'nome', l: 'Nome', obr: 1 }, { k: 'area', l: 'Área (ha)', t: 'num', obr: 1, w: 'm' }, { k: 'irrigado', l: 'Irrigado', t: 'check', w: 'm' }], salva: cad('talhoes') },
+  talhoes: { titulo: 'Talhão', campos: () => [{ k: 'nome', l: 'Nome', obr: 1 }, { k: 'area', l: 'Área (ha)', t: 'num', obr: 1, w: 'm' }, { k: 'irrigado', l: 'Irrigado pelo pivô', t: 'check', w: 'm' }], salva: cad('talhoes') },
   contas: { titulo: 'Conta bancária ou caixa', campos: () => [{ k: 'nome', l: 'Nome', obr: 1, dica: 'Exemplo: Sicoob, Caixa em dinheiro' }, { k: 'saldoInicial', l: 'Saldo ao começar a usar o app (R$)', t: 'num', neg: 1 }], salva: cad('contas') },
   pessoas: { titulo: 'Fornecedor ou comprador', campos: () => [{ k: 'nome', l: 'Nome', obr: 1 }, { k: 'doc', l: 'CPF ou CNPJ', dica: 'O CNPJ novo aceita letras' }, { k: 'fone', l: 'Telefone' }], salva: cad('pessoas', x => { x.doc = (x.doc || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); if (x.doc && ![11, 14].includes(x.doc.length)) throw Error('CPF tem 11 posições e CNPJ tem 14.'); }) },
   itens: { titulo: 'Insumo', ini: () => ({ unidade: 'L' }), campos: v => [{ k: 'nome', l: 'Nome', obr: 1 }, { k: 'classe', l: 'Classe', t: 'select', ops: () => C.CLASSES, obr: 1, w: 's' }, { k: 'unidade', l: 'Unidade de uso', t: 'select', ops: () => ['L', 'kg', 'un', 'sc', 'dose', 't'], obr: 1, w: 's' }, { k: 'minimo', l: 'Estoque mínimo', t: 'num', w: 's' }, ...([...C.DEFENSIVOS, 'Tratamento de semente'].includes(v.classe) ? [{ k: 'principio', l: 'Princípio ativo' }, { k: 'moa', l: 'Grupo de modo de ação', w: 'm', dica: 'IRAC, FRAC ou HRAC' }, { k: 'carencia', l: 'Carência (dias)', t: 'num', w: 'm' }] : [])], salva: cad('itens', (x, id) => { const a = id && by('itens', id); if (a && a.unidade !== x.unidade && E.itens[id]?.movs.length) throw Error('Este insumo já tem movimento. Trocar a unidade distorceria o saldo.'); }) },
@@ -241,18 +241,23 @@ function pivo() {
   const gk = GIROS[cfg().giro] ? cfg().giro : 'esq', [gn, g0, g1, vb] = GIROS[gk], rad = g => g * Math.PI / 180, P = (r, a) => `${(200 + r * Math.cos(a)).toFixed(2)} ${(200 + r * Math.sin(a)).toFixed(2)}`, todo = gk === 'todo';
   const setor = (x, y) => y - x > 2 * Math.PI - .001 ? 'M10 200a190 190 0 1 0 380 0a190 190 0 1 0 -380 0' : `M200 200L${P(190, x)}A190 190 0 ${y - x > Math.PI + .001 ? 1 : 0} 1 ${P(190, y)}Z`;
   const svg = (d, n) => `<svg class="pivo ${todo ? '' : 'meio ' + gk}" viewBox="${vb}" role="img" aria-label="${n}. ${gn}">${d}</svg>`;
-  const ts = vivos(S.talhoes), tot = C.soma(ts, t => t.area), cen = (g0 + g1) / 2, rc = todo ? 0 : 92, ox = 200 + rc * Math.cos(rad(cen)), oy = 200 + rc * Math.sin(rad(cen));
+  const tds = vivos(S.talhoes), ts = tds.filter(t => t.irrigado), seco = tds.filter(t => !t.irrigado), tot = C.soma(ts, t => t.area), cen = (g0 + g1) / 2, rc = todo ? 0 : 92, ox = 200 + rc * Math.cos(rad(cen)), oy = 200 + rc * Math.sin(rad(cen));
+  const plantada = t => vivos(S.lavouras).filter(x => x.talhaoId === t.id && !x.fechamento && !(x.fim && x.fim < hoje())).sort((x, y) => (x.plantio || '9') < (y.plantio || '9') ? -1 : 1)[0];
+  const situa = l => { const das = l?.plantio ? C.dia(hoje()) - C.dia(l.plantio) : null; return !l ? '' : das == null ? 'Plantio não informado' : das >= 0 ? das + ' dias do plantio' : 'planta em ' + -das + ' dias'; };
+  /* áreas sem irrigação ficam fora do pivô */
+  const secos = seco.length ? `<div class="secos">${seco.map(t => { const l = plantada(t); return `<div style="background:${l ? COR(l.cultura) : '#8f6a5c'}"><b>${h(t.nome)}</b><span>${h([l ? `${l.cultura} ${l.safra}` : 'Sem lavoura', fn(t.area) + ' ha', situa(l)].filter(Boolean).join(' · '))}</span></div>`; }).join('')}</div>` : '';
+  if (!tot && seco.length) return secos;
   if (!tot) return svg(`<path d="${setor(rad(g0), rad(g1))}" fill="#8f6a5c"/><text x="${ox}" y="${oy}">Cadastre</text><text x="${ox}" y="${oy + 23}">um talhão</text>`, 'Nenhum talhão cadastrado');
   let a0 = rad(g0), s = '';
   for (const t of ts) {
-    const a1 = a0 + t.area / tot * rad(g1 - g0), m = (a0 + a1) / 2, l = vivos(S.lavouras).filter(x => x.talhaoId === t.id && !x.fechamento && !(x.fim && x.fim < hoje())).sort((x, y) => (x.plantio || '9') < (y.plantio || '9') ? -1 : 1)[0];
+    const a1 = a0 + t.area / tot * rad(g1 - g0), m = (a0 + a1) / 2, l = plantada(t);
     s += `<path d="${setor(a0, a1)}" fill="${l ? COR(l.cultura) : '#8f6a5c'}" stroke="var(--bg)" stroke-width="${ts.length > 1 ? 4 : 0}"/>`;
-    const r = ts.length === 1 ? rc : 112, x = 200 + r * Math.cos(m), y = 200 + r * Math.sin(m) + (todo && ts.length === 1 ? 50 : 0), das = l?.plantio ? C.dia(hoje()) - C.dia(l.plantio) : null;
-    const lin = [l ? `${l.cultura} ${l.safra}` : 'Sem lavoura', fn(t.area) + ' ha', ...(l ? [das == null ? 'Plantio não informado' : das >= 0 ? das + ' dias do plantio' : 'planta em ' + -das + ' dias'] : [])];
+    const r = ts.length === 1 ? rc : 112, x = 200 + r * Math.cos(m), y = 200 + r * Math.sin(m) + (todo && ts.length === 1 ? 50 : 0);
+    const lin = [l ? `${l.cultura} ${l.safra}` : 'Sem lavoura', fn(t.area) + ' ha', ...(l ? [situa(l)] : [])];
     s += `<g pointer-events="none"><text x="${x}" y="${y - 22}">${h(t.nome.slice(0, todo ? 24 : 16))}</text>${lin.map((q, i) => `<text class="p" x="${x}" y="${y + i * 20}">${h(q)}</text>`).join('')}</g>`; a0 = a1;
   }
   const br = todo ? -45 : g0 + (g1 - g0) * (gk === 'esq' ? .9 : .1), arco = r => todo ? `<circle cx="200" cy="200" r="${r}"` : `<path d="M${P(r, rad(g0))}A${r} ${r} 0 0 1 ${P(r, rad(g1))}"`;
-  return svg(`${s}${[60, 105, 150].map(r => arco(r) + ' fill="none" stroke="#fff" stroke-opacity=".17" stroke-width="2"/>').join('')}<path d="M200 200L${P(188, rad(br))}" stroke="#fff" stroke-width="4"/>${[.33, .66, 1].map(k => { const [x, y] = P(186 * k, rad(br)).split(' '); return `<circle cx="${x}" cy="${y}" r="5" fill="#fff"/>`; }).join('')}<circle cx="200" cy="200" r="9" fill="#f5b81c"/>`, 'Área da fazenda por talhão');
+  return svg(`${s}${[60, 105, 150].map(r => arco(r) + ' fill="none" stroke="#fff" stroke-opacity=".17" stroke-width="2"/>').join('')}<path d="M200 200L${P(188, rad(br))}" stroke="#fff" stroke-width="4"/>${[.33, .66, 1].map(k => { const [x, y] = P(186 * k, rad(br)).split(' '); return `<circle cx="${x}" cy="${y}" r="5" fill="#fff"/>`; }).join('')}<circle cx="200" cy="200" r="9" fill="#f5b81c"/>`, 'Área da fazenda por talhão') + secos;
 }
 function alertas() {
   const H = hoje(), o = [], v = T.filter(t => t.aberto > 0 && t.venc < H);
