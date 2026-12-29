@@ -37,5 +37,6 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500;align-content:start}la
 .cel{display:none}.pc tbody tr[data-a]{cursor:pointer}.pc tbody tr[data-a]:hover{background:var(--pan)}.pc th,.pc td{padding:7px 8px;font-size:14px}.pc table{table-layout:fixed;min-width:1000px}.pc th,.pc td{font-size:13px;padding:7px 5px}.pc th:nth-child(1){width:17%}.pc th:nth-child(2){width:12%}.pc th:nth-child(3){width:5%}.pc th{white-space:normal;vertical-align:bottom}.pc :is(td,th):nth-child(2){text-align:left;white-space:normal}.lk{background:none;border:0;padding:4px 0;min-height:32px;text-align:left;border-radius:0}.lk:hover{background:none;text-decoration:underline}.fraco{color:var(--mut);font-weight:400!important}.sec{margin-top:14px}
 @media(max-width:1000px){.pc{display:none}.cel{display:grid}}
 @media(max-width:600px){.g{display:none}#tela .scroll :is(th,td){padding:9px 4px}}
+.pivo.meio.esq,.pivo.meio.dir{max-width:min(228px,58vw)}
 @font-face{font-family:Archivo;src:url(lib/archivo-latin-wght-normal.woff2) format('woff2');font-weight:100 900;font-display:swap}
 .entrada{max-width:440px}body:has(.entrada) #topo .pri,body:has(.entrada) #pe{display:none}.entrada form{display:grid;gap:14px}#topo{padding-top:max(14px,env(safe-area-inset-top,0px))}
