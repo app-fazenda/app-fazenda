@@ -15,6 +15,8 @@ const Banco = (() => {
   const foto = c => ({ docs: [...(mem.get(c) || new Map())].map(([id, r]) => ({ id, exists: true, data: () => r })), metadata: { fromCache: false, hasPendingWrites: false } });
   const emite = cs => { for (const c of cs) for (const f of ouvintes[c] || []) f(foto(c)); };
   const poeMem = (c, id, d) => { if (!mem.has(c)) mem.set(c, new Map()); mem.get(c).set(id, d); };
+  /* muitas gravações seguidas (restaurar cópia) viram um aviso só */
+  const juntos = new Set(); let tj; const emiteJunto = c => { juntos.add(c); tj ??= setTimeout(() => { tj = null; const cs = [...juntos]; juntos.clear(); emite(cs); conta(); }, 40); };
   let ordem = Date.now();
   const db = {
     collection: c => ({ onSnapshot(f) { (ouvintes[c] ??= []).push(f); queueMicrotask(() => f(foto(c))); } }),
@@ -25,7 +27,7 @@ const Banco = (() => {
           const a = r.get(p), q = f.get(p);
           q.onsuccess = () => { const base = q.result ? q.result.base : a.result?.seq || 0; r.put({ k: p, col, id, d, seq: a.result?.seq || 0 }); f.put({ k: p, col, id, d, base, op: crypto.randomUUID(), n: ++ordem }); };
         });
-        poeMem(col, id, d); emite([col]); canal?.postMessage([p]); await conta(); logo();
+        poeMem(col, id, d); est.pend = Math.max(1, est.pend); emiteJunto(col); canal?.postMessage([p]); logo();
       }
     })
   };
@@ -150,6 +152,6 @@ const Banco = (() => {
     const novo = w => { if (!w || !navigator.serviceWorker.controller) return; const b = document.createElement('button'); b.className = 'pri nova'; b.textContent = 'Atualizar o app'; b.onclick = () => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('troca'); }; $('.nova')?.remove(); $('#topo').append(b); };
     novo(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => w.state === 'installed' && novo(w)); });
   }).catch(() => { });
-  return { abrir, estado, painel, acao, sincroniza, liga(f, c) { aoMudar = f; avisoConf = c; } };
+  return { meta, poeMeta, abrir, estado, painel, acao, sincroniza, liga(f, c) { aoMudar = f; avisoConf = c; } };
 })();
 window.Banco = Banco;
