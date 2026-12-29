@@ -189,6 +189,8 @@ const Core = (() => {
     const ocup = (l, a, b) => { if (!l.plantio) return 0; const i = Math.max(dia(l.plantio), dia(a)), f = Math.min(dia(l.fim || hoje), dia(b)); return Math.max(0, f - i + 1) * l.area; };
     const ativ = (a, b) => vivos(S.atividades).filter(x => x.data >= a && x.data <= b);
     const divide = (v, cat, pesos, ref) => { const t = soma(pesos, p => p[1]); if (!t) return false; pesos.forEach(([id, p]) => put(id, cat, v * p / t, ref)); return true; };
+    /* energia e irrigação nunca vão para lavoura de sequeiro */
+    const irrigada = l => { const t = (S.talhoes || []).find(t => t.id === l.talhaoId); return t ? !!t.irrigado : true; }, irr = lavs.filter(irrigada);
     const geral = (v, cat, a, b, ref) => {
       const pc = cfg.geralLavouras == null || cfg.geralLavouras === '' ? 100 : +cfg.geralLavouras;
       if (!divide(v * pc / 100, cat, lavs.map(l => [l.id, ocup(l, a, b)]), ref)) sobra.push({ valor: v, ref });
@@ -199,8 +201,8 @@ const Core = (() => {
       const v = +l.valor, [a, b] = mes(l.data), cat = CATS_COE.includes(l.categoria) ? l.categoria : 'Despesas gerais';
       if (l.centro === 'lavoura') put(l.lavouraId, cat, v, l.id);
       else if (l.centro === 'pivo') {
-        const at = ativ(a, b), por = f => lavs.map(x => [x.id, soma(at.filter(q => q.lavouraId === x.id), f)]);
-        divide(v, 'Energia', por(q => q.kwh), l.id) || divide(v, 'Energia', por(q => (q.mm || 0) * (q.area || 0)), l.id) || geral(v, 'Energia', a, b, l.id);
+        const at = ativ(a, b), por = f => irr.map(x => [x.id, soma(at.filter(q => q.lavouraId === x.id), f)]);
+        divide(v, 'Energia', por(q => q.kwh), l.id) || divide(v, 'Energia', por(q => (q.mm || 0) * (q.area || 0)), l.id) || divide(v, 'Energia', irr.map(x => [x.id, ocup(x, a, b)]), l.id) || sobra.push({ valor: v, ref: l.id });
       } else if (l.centro === 'mao') {
         const cap = +cfg.horasMes || 220, at = ativ(a, b).filter(q => q.horas > 0), hs = soma(at, q => q.horas), usado = v * Math.min(1, hs / cap);
         divide(usado, 'Mão de obra', lavs.map(x => [x.id, soma(at.filter(q => q.lavouraId === x.id), q => q.horas)]), l.id);
