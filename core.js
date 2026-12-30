@@ -94,13 +94,13 @@ const Core = (() => {
     for (const b of vivos(S.baixas)) (pg[b.ref] ??= []).push(b);
     const add = (tipo, col, o, p, desc, pessoaId, centro) => {
       const key = `${col}/${o.id}/${p.id}`, bs = pg[key] || [], pago = o.quitado ? r2(+p.valor) : r2(soma(bs, b => b.valor));
-      t.push({ key, tipo, col, id: o.id, desc, pessoaId, venc: p.venc, valor: r2(+p.valor), pago, aberto: r2(p.valor - pago), baixas: bs, quitado: !!o.quitado, data: o.data, centro, doc: o.numero || '' });
+      t.push({ key, tipo, col, id: o.id, desc, pessoaId, venc: p.venc, valor: r2(+p.valor), pago, aberto: r2(p.valor - pago), baixas: bs, quitado: !!o.quitado, data: o.data, centro, doc: p.nf || o.numero || '' });
     };
     const n = (o, i) => o.parcelas.length > 1 ? ` (${i + 1}/${o.parcelas.length})` : '';
     for (const c of vivos(S.compras)) (c.parcelas || []).forEach((p, i) => add('pagar', 'compras', c, p, `Compra${c.numero ? ' NF ' + c.numero : ''}${n(c, i)}`, c.pessoaId, 'Insumos'));
     for (const l of vivos(S.lancamentos)) (l.parcelas || []).forEach((p, i) => add(l.tipo === 'receita' ? 'receber' : 'pagar', 'lancamentos', l, p, l.descricao + n(l, i), l.pessoaId, l.categoria));
     for (const m of vivos(S.manutencoes)) (m.parcelas || []).forEach((p, i) => add('pagar', 'manutencoes', m, p, m.descricao + n(m, i), m.pessoaId, 'Manutenção'));
-    for (const v of vivos(S.vendas)) (v.entregas || []).forEach(e => add('receber', 'vendas', v, { id: e.id, venc: e.venc, valor: valorEntrega(v, e) }, `Entrega de ${e.sacas} ${mod((S.lavouras || []).find(l => l.id === v.lavouraId)).un}`, v.pessoaId, 'Venda de grãos'));
+    for (const v of vivos(S.vendas)) (v.entregas || []).forEach(e => add('receber', 'vendas', v, { id: e.id, nf: e.nf, venc: e.venc, valor: valorEntrega(v, e) }, `Entrega de ${e.sacas} ${mod((S.lavouras || []).find(l => l.id === v.lavouraId)).un}`, v.pessoaId, 'Venda de grãos'));
     return t.sort((a, b) => a.venc < b.venc ? -1 : a.venc > b.venc ? 1 : 0);
   }
   const caixaBaixa = b => r2((+b.valor || 0) + (+b.juros || 0) + (+b.multa || 0) - (+b.desconto || 0));
@@ -357,7 +357,7 @@ const Core = (() => {
       const l = t.col === 'lancamentos' ? S.lancamentos.find(x => x.id === t.id) : null; if (t.centro === 'Pessoal' || l?.centro === 'pessoal') continue;
       const pg = t.quitado ? (() => { const o = (S[t.col] || []).find(x => x.id === t.id); return o?.quitadoEm ? [{ data: o.quitadoEm, valor: t.valor, contaId: o.quitadoConta, id: 'q' }] : []; })() : t.baixas;
       const proprio = !t.pessoaId && PROPRIO.includes(l?.categoria), pes = ps[t.pessoaId];
-      const base = { doc: t.doc, pessoaId: t.pessoaId, pessoa: pes?.nome || (proprio ? cf.lcNome || 'Próprio produtor' : ''), partic: proprio ? dono : pes?.doc || '', proprio, categoria: t.centro, origem: `${t.col}:${t.id}`, tipoDoc: l?.tipoDoc || (t.col === 'compras' ? '1' : l?.categoria === 'Energia' ? '2' : l?.categoria === 'Pessoal fixo' ? '5' : l?.categoria === 'Mão de obra' ? '3' : t.doc ? '1' : '6') };
+      const base = { ref: t.key, doc: t.doc, pessoaId: t.pessoaId, pessoa: pes?.nome || (proprio ? cf.lcNome || 'Próprio produtor' : ''), partic: proprio ? dono : pes?.doc || '', proprio, categoria: t.centro, origem: `${t.col}:${t.id}`, tipoDoc: l?.tipoDoc || (t.col === 'compras' ? '1' : l?.categoria === 'Energia' ? '2' : l?.categoria === 'Pessoal fixo' ? '5' : l?.categoria === 'Mão de obra' ? '3' : t.doc ? '1' : '6') };
       for (const b of pg) if (b.data.startsWith(a)) {
         const v = caixaBaixa(b), e = t.tipo === 'receber'; let bruto = v;
         if (e && t.col === 'vendas' && t.valor > 0) { const o = S.vendas.find(x => x.id === t.id), en = o.entregas.find(x => t.key.endsWith('/' + x.id)); bruto = r2(v + r2(b.valor / t.valor * (r2(en.sacas * o.preco) - t.valor))); }
