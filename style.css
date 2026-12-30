@@ -39,5 +39,6 @@ label{display:grid;gap:4px;font-size:14px;font-weight:500;align-content:start}la
 @media(max-width:600px){.g{display:none}#tela .scroll :is(th,td){padding:9px 4px}}
 .pivo.meio.esq,.pivo.meio.dir{max-width:min(228px,58vw)}
 .secos{display:grid;gap:8px;max-width:300px;margin:14px auto 0}.secos div{color:#fff;padding:12px 14px;border-radius:8px;display:grid;gap:2px;text-align:center}.secos b{font-size:17px}.secos span{font-size:15px}
+details>summary{cursor:pointer;padding:12px 0;font-weight:600;min-height:44px}
 @font-face{font-family:Archivo;src:url(lib/archivo-latin-wght-normal.woff2) format('woff2');font-weight:100 900;font-display:swap}
 .entrada{max-width:440px}body:has(.entrada) #topo .pri,body:has(.entrada) #pe{display:none}.entrada form{display:grid;gap:14px}#topo{padding-top:max(14px,env(safe-area-inset-top,0px))}

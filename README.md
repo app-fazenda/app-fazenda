@@ -4,6 +4,7 @@ Aplicativo pessoal de gestão agrícola, instalável e com uso sem internet. Os 
 
 - `core.js`: cálculos de estoque, contas e custos
 - `planilha.js`: Excel do orçado e realizado, com fórmulas
+- `lcdpr.js`: arquivo do LCDPR, leiaute 1.3
 - `app.js`: telas
 - `banco.js`: banco local e sincronização
 - `config.js`: endereço do projeto e chave publicável (pública por definição)

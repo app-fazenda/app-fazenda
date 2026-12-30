@@ -349,11 +349,26 @@ const Core = (() => {
     return out.sort((a, b) => a.t.data < b.t.data ? 1 : -1);
   }
   /* livro-caixa: regime de caixa, pela data do pagamento */
+  /* regime de caixa. Venda entra pelo bruto e a retenção sai como despesa; quitado antes do app só entra com a data do pagamento */
+  const PROPRIO = ['Pessoal fixo', 'Impostos e taxas'];
   function livroCaixa(S, T, ano) {
-    const tp = Object.fromEntries(T.map(t => [t.key, t])); let saldo = 0;
-    return vivos(S.baixas).filter(b => b.data.startsWith(String(ano)) && tp[b.ref] && tp[b.ref].centro !== 'Pessoal').filter(b => { const o = tp[b.ref]; const l = o.col === 'lancamentos' && S.lancamentos.find(x => x.id === o.id); return !(l && l.centro === 'pessoal'); })
-      .sort((a, b) => a.data < b.data ? -1 : 1).map(b => { const t = tp[b.ref], v = caixaBaixa(b), e = t.tipo === 'receber' ? v : 0, s = e ? 0 : v; saldo = r2(saldo + e - s); return { data: b.data, desc: t.desc, doc: t.doc, pessoaId: t.pessoaId, contaId: b.contaId, categoria: t.centro, receita: e, despesa: s, saldo }; });
+    const out = [], a = String(ano), cf = (S.config || []).find(c => c.id === 'main') || {}, ps = Object.fromEntries((S.pessoas || []).map(p => [p.id, p])), dono = String(cf.doc || '');
+    for (const t of T) {
+      const l = t.col === 'lancamentos' ? S.lancamentos.find(x => x.id === t.id) : null; if (t.centro === 'Pessoal' || l?.centro === 'pessoal') continue;
+      const pg = t.quitado ? (() => { const o = (S[t.col] || []).find(x => x.id === t.id); return o?.quitadoEm ? [{ data: o.quitadoEm, valor: t.valor, contaId: o.quitadoConta, id: 'q' }] : []; })() : t.baixas;
+      const proprio = !t.pessoaId && PROPRIO.includes(l?.categoria), pes = ps[t.pessoaId];
+      const base = { doc: t.doc, pessoaId: t.pessoaId, pessoa: pes?.nome || (proprio ? cf.lcNome || 'Próprio produtor' : ''), partic: proprio ? dono : pes?.doc || '', proprio, categoria: t.centro, origem: `${t.col}:${t.id}`, tipoDoc: l?.tipoDoc || (t.col === 'compras' ? '1' : l?.categoria === 'Energia' ? '2' : l?.categoria === 'Pessoal fixo' ? '5' : l?.categoria === 'Mão de obra' ? '3' : t.doc ? '1' : '6') };
+      for (const b of pg) if (b.data.startsWith(a)) {
+        const v = caixaBaixa(b), e = t.tipo === 'receber'; let bruto = v;
+        if (e && t.col === 'vendas' && t.valor > 0) { const o = S.vendas.find(x => x.id === t.id), en = o.entregas.find(x => t.key.endsWith('/' + x.id)); bruto = r2(v + r2(b.valor / t.valor * (r2(en.sacas * o.preco) - t.valor))); }
+        out.push({ ...base, data: b.data, desc: t.desc, contaId: b.contaId, receita: e ? bruto : 0, despesa: e ? 0 : v, o: e ? 0 : 1 });
+        if (bruto - v > .004) out.push({ ...base, data: b.data, desc: `Retenções na venda (Funrural e descontos)${t.doc ? ' NF ' + t.doc : ''}`, contaId: 'transito', receita: 0, despesa: r2(bruto - v), o: 0 });
+      }
+    }
+    let saldo = 0; return out.sort((x, y) => x.data < y.data ? -1 : x.data > y.data ? 1 : x.o - y.o).map(({ o, ...x }) => { saldo = r2(saldo + x.receita - x.despesa); return { ...x, saldo }; });
   }
+  /* gastos marcados como quitados que ainda não têm a data do pagamento: ficam fora do livro */
+  const semDataPg = (S, T, ano) => { const v = new Set(); return T.filter(t => { if (!t.quitado || t.centro === 'Pessoal' || v.has(t.col + t.id)) return false; const o = (S[t.col] || []).find(x => x.id === t.id); if (!o || o.quitadoEm || o.centro === 'pessoal' || !String(o.data).startsWith(String(ano))) return false; v.add(t.col + t.id); return true; }).map(t => ({ col: t.col, id: t.id, desc: t.desc, data: t.data, valor: r2(soma(T.filter(x => x.col === t.col && x.id === t.id), x => x.valor)) })); };
   const receitaBruta = (S, ano) => {
     const T = titulos(S); let v = 0;
     for (const b of vivos(S.baixas)) if (b.data.startsWith(String(ano))) {
@@ -363,6 +378,6 @@ const Core = (() => {
     }
     return r2(v);
   };
-  return { perdaDe, SECOES, MODELOS, mod, secao, lerCancelamento, CLASSES, CLASSES_LINHA, DEFENSIVOS, CAT, LANC, secLanc, etapaDe, classeItem, secInsumo, horaTrator, linhas, porCategoria, orcado, planilha, CATS_COE, CATS_LANC, r2, vivos, soma, dia, maisDias, maisMeses, estoque, titulos, valorEntrega, caixaBaixa, saldos, fluxo, leituras, depHora, horaMaquina, manutencoesDevidas, liquido, graos, rateios, custo, resultado, alertasAtividade, carencia, parcelar, lerNFe, fatorEmbalagem, lerOFX, conciliar, livroCaixa, receitaBruta };
+  return { semDataPg, perdaDe, SECOES, MODELOS, mod, secao, lerCancelamento, CLASSES, CLASSES_LINHA, DEFENSIVOS, CAT, LANC, secLanc, etapaDe, classeItem, secInsumo, horaTrator, linhas, porCategoria, orcado, planilha, CATS_COE, CATS_LANC, r2, vivos, soma, dia, maisDias, maisMeses, estoque, titulos, valorEntrega, caixaBaixa, saldos, fluxo, leituras, depHora, horaMaquina, manutencoesDevidas, liquido, graos, rateios, custo, resultado, alertasAtividade, carencia, parcelar, lerNFe, fatorEmbalagem, lerOFX, conciliar, livroCaixa, receitaBruta };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
