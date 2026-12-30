@@ -17,7 +17,7 @@ const Banco = (() => {
   const poeMem = (c, id, d) => { if (!mem.has(c)) mem.set(c, new Map()); mem.get(c).set(id, d); };
   /* muitas gravações seguidas (restaurar cópia) viram um aviso só */
   const juntos = new Set(); let tj; const emiteJunto = c => { juntos.add(c); tj ??= setTimeout(() => { tj = null; const cs = [...juntos]; juntos.clear(); emite(cs); conta(); }, 40); };
-  let ordem = Date.now();
+  let ordem = Date.now(), gravou = 0;
   const db = {
     collection: c => ({ onSnapshot(f) { (ouvintes[c] ??= []).push(f); queueMicrotask(() => f(foto(c))); } }),
     doc: p => ({
@@ -27,7 +27,7 @@ const Banco = (() => {
           const a = r.get(p), q = f.get(p);
           q.onsuccess = () => { const base = q.result ? q.result.base : a.result?.seq || 0; r.put({ k: p, col, id, d, seq: a.result?.seq || 0 }); f.put({ k: p, col, id, d, base, op: crypto.randomUUID(), n: ++ordem }); };
         });
-        poeMem(col, id, d); est.pend = Math.max(1, est.pend); emiteJunto(col); canal?.postMessage([p]); logo();
+        poeMem(col, id, d); gravou = Date.now(); est.pend = Math.max(1, est.pend); emiteJunto(col); canal?.postMessage([p]); logo();
       }
     })
   };
@@ -133,8 +133,9 @@ const Banco = (() => {
     if (est.fase === 'servidor') return { pend: true, t: ['Servidor não respondeu', q].filter(Boolean).join(' · ') };
     if (n) return { pend: true, t: q }; return { pend: false, t: est.fase === 'ok' ? 'Tudo salvo' : 'Conferindo…' };
   }
-  const painel = () => { const s = estado(), p = est.fase === 'login' || est.fase === 'codigo'; return `<section><div class="cab"><h2>Sincronização</h2><div class="acoes">${p ? '<button class="pri" data-a="banco" data-i="entrar">Entrar</button>' : '<button class="pri" data-a="banco" data-i="agora">Sincronizar agora</button>'}<button data-a="banco" data-i="fatores">Dois fatores</button><button data-a="banco" data-i="outros">Desconectar outros aparelhos</button><button class="per" data-a="banco" data-i="sair">Sair deste aparelho</button></div></div><p>${h(s.t)}. Última sincronização: ${h(hora(est.em))}.</p><p class="nota">O que está por enviar existe só neste aparelho. O envio acontece com o app aberto e com internet.</p></section>`; };
+  const painel = () => { const s = estado(), p = est.fase === 'login' || est.fase === 'codigo'; return `<section><div class="cab"><h2>Sincronização</h2><div class="acoes">${p ? '<button class="pri" data-a="banco" data-i="entrar">Entrar</button>' : '<button class="pri" data-a="banco" data-i="agora">Sincronizar agora</button>'}<button data-a="banco" data-i="fatores">Dois fatores</button><button data-a="banco" data-i="outros">Desconectar outros aparelhos</button><button class="per" data-a="banco" data-i="sair">Sair deste aparelho</button></div></div><p>${h(s.t)}. Última sincronização: ${h(hora(est.em))}.</p><p class="nota">O que está por enviar existe só neste aparelho. O envio acontece com o app aberto e com internet.</p></section><section><div class="cab"><h2>Versão do app</h2><div class="acoes"><button data-a="banco" data-i="versao">Procurar atualização</button></div></div><p>Instalada neste aparelho: ${h(window.VERSAO || 'sem data')}.</p><p class="nota">O app procura versão nova sozinho e se atualiza quando você não está usando. Os dados e o que falta enviar ficam guardados.</p></section>`; };
   async function acao(i, ui) {
+    if (i === 'versao') return versao(ui);
     if (i === 'agora') { await sincroniza(); ui.aviso(estado().t + '.'); }
     if (i === 'entrar') { ui.pausa(); if (est.fase === 'codigo') await pedeCodigo(); else await entra(true); est.fase = 'parado'; ui.volta(); await sincroniza(); }
     if (i === 'outros') ui.confirma('Desconectar os outros aparelhos?', 'Eles param de sincronizar em até uma hora. Os dados já baixados neles continuam lá, porque o app funciona sem internet.', 'Desconectar', async () => { const { error } = await sb.auth.signOut({ scope: 'others' }); ui.aviso(error ? traduz(error) : 'Outros aparelhos desconectados.'); });
@@ -147,11 +148,23 @@ const Banco = (() => {
       $('#mfaok', d).onclick = async () => { try { await confere($('#mfac', d).value, r.data.id); d.close(); ui.aviso('Dois fatores ativos. Os outros aparelhos vão pedir o código.', 6000); logo(100); } catch (x) { $('.erro', d).textContent = traduz(x); } };
     }
   }
-  /* ---------- app instalado: abre sem internet e avisa quando há versão nova ---------- */
-  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => {
-    const novo = w => { if (!w || !navigator.serviceWorker.controller) return; const b = document.createElement('button'); b.className = 'pri nova'; b.textContent = 'Atualizar o app'; b.onclick = () => { navigator.serviceWorker.addEventListener('controllerchange', () => location.reload(), { once: true }); w.postMessage('troca'); }; $('.nova')?.remove(); $('#topo').append(b); };
-    novo(r.waiting); r.addEventListener('updatefound', () => { const w = r.installing; w.addEventListener('statechange', () => w.state === 'installed' && novo(w)); });
-  }).catch(() => { });
+  /* ---------- app instalado: abre sem internet e se atualiza sozinho ----------
+     A versão nova baixa em segundo plano e entra quando ninguém está usando: sem janela aberta, sem toque há 4 s e sem gravação há 10 s. */
+  let reg, tocou = 0, viu = 0; for (const t of ['pointerdown', 'keydown', 'input']) document.addEventListener(t, () => tocou = Date.now(), true);
+  const livre = () => !document.querySelector('dialog') && !$('.entrada') && Date.now() - gravou > 10000 && (document.hidden || Date.now() - tocou > 4000);
+  let recarrega = false; const entraNova = () => { if (recarrega) location.reload(); else reg?.waiting?.postMessage('troca'); };
+  const temNova = () => navigator.serviceWorker.controller && (recarrega || reg?.waiting);
+  const vigia = () => { if (!temNova()) return; if (!$('.nova')) { const b = document.createElement('button'); b.className = 'pri nova'; b.textContent = 'Atualizar'; b.onclick = entraNova; $('#topo').append(b); } if (livre()) entraNova(); };
+  const procura = async () => { viu = Date.now(); await reg.update(); const w = reg.installing; if (w) await new Promise(r => w.addEventListener('statechange', () => w.state !== 'installing' && r())); return !!reg.waiting; };
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') {
+    const tinha = !!navigator.serviceWorker.controller; let ja = tinha;
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!ja) { ja = true; return; } recarrega = true; if (!document.querySelector('dialog')) location.reload(); else vigia(); });
+    navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(r => {
+      reg = r; viu = Date.now(); setInterval(vigia, 2000);
+      const olha = () => { if (!document.hidden && navigator.onLine && Date.now() - viu > 300000) procura().catch(() => { }); }; document.addEventListener('visibilitychange', () => { olha(); vigia(); }); setInterval(olha, 60000);
+    }).catch(() => { });
+  }
+  const versao = async ui => { if (!reg) return ui.aviso('Este navegador não guarda o app no aparelho.'); if (!navigator.onLine) return ui.aviso('Sem internet. Tente de novo com sinal.'); ui.aviso('Procurando versão nova…'); try { if (await procura()) entraNova(); else ui.aviso('Você já está na versão mais recente.'); } catch { ui.aviso('Não consegui verificar agora. Tente de novo.'); } };
   return { meta, poeMeta, abrir, estado, painel, acao, sincroniza, liga(f, c) { aoMudar = f; avisoConf = c; } };
 })();
 window.Banco = Banco;
