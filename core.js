@@ -53,7 +53,7 @@ const Core = (() => {
       c.itens.forEach((i, n) => i.itemId && ev.push({ d: c.data, o: 0, id: c.id + n, item: i.itemId, q: +i.qtd, v: +i.valor + (base ? (+c.frete || 0) * i.valor / base : 0), lote: i.lote, validade: i.validade, local: c.local, tipo: 'Compra', ref: c.id }));
     }
     for (const a of vivos(S.ajustes)) ev.push({ d: a.data, o: a.qtd >= 0 ? 0 : 1, id: a.id, item: a.itemId, q: +a.qtd, v: a.qtd > 0 && a.custo != null && a.custo !== '' ? a.qtd * a.custo : null, lote: a.lote, validade: a.validade, local: a.local, tipo: a.motivo || 'Ajuste', ref: a.id });
-    for (const a of vivos(S.atividades)) (a.insumos || []).forEach((i, n) => i.itemId && ev.push({ d: a.data, o: 1, id: a.id + n, n, item: i.itemId, q: -i.qtd, tipo: a.titulo || a.tipo, ref: a.id, lav: a.lavouraId }));
+    for (const a of vivos(S.atividades)) (a.insumos || []).forEach((i, n) => i.itemId && +i.qtd > 0 && ev.push({ d: a.data, o: 1, id: a.id + n, n, item: i.itemId, q: -i.qtd, tipo: a.titulo || a.tipo, ref: a.id, lav: a.lavouraId }));
     for (const a of vivos(S.abastecimentos)) if (a.itemId) ev.push({ d: a.data, o: 1, id: a.id, item: a.itemId, q: -a.litros, tipo: 'Abastecimento', ref: a.id });
     ev.sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : a.o - b.o || (a.id < b.id ? -1 : 1));
     const itens = {}, saida = {}, pend = {};
@@ -96,7 +96,7 @@ const Core = (() => {
       const key = `${col}/${o.id}/${p.id}`, bs = pg[key] || [], pago = o.quitado ? r2(+p.valor) : r2(soma(bs, b => b.valor));
       t.push({ key, tipo, col, id: o.id, desc, pessoaId, venc: p.venc, valor: r2(+p.valor), pago, aberto: r2(p.valor - pago), baixas: bs, quitado: !!o.quitado, data: o.data, centro, doc: p.nf || o.numero || '' });
     };
-    const n = (o, i) => o.parcelas.length > 1 ? ` (${i + 1}/${o.parcelas.length})` : '';
+    const n = (o, i) => o.parcelas[i].rot ? ` · ${o.parcelas[i].rot}` : o.parcelas.length > 1 ? ` (${i + 1}/${o.parcelas.length})` : '';
     for (const c of vivos(S.compras)) (c.parcelas || []).forEach((p, i) => add('pagar', 'compras', c, p, `Compra${c.numero ? ' NF ' + c.numero : ''}${n(c, i)}`, c.pessoaId, 'Insumos'));
     for (const l of vivos(S.lancamentos)) (l.parcelas || []).forEach((p, i) => add(l.tipo === 'receita' ? 'receber' : 'pagar', 'lancamentos', l, p, l.descricao + n(l, i), l.pessoaId, l.categoria));
     for (const m of vivos(S.manutencoes)) (m.parcelas || []).forEach((p, i) => add('pagar', 'manutencoes', m, p, m.descricao + n(m, i), m.pessoaId, 'Manutenção'));
@@ -107,7 +107,7 @@ const Core = (() => {
   function saldos(S, T) {
     const tp = Object.fromEntries(T.map(t => [t.key, t.tipo])), s = {};
     for (const c of vivos(S.contas)) s[c.id] = +c.saldoInicial || 0;
-    for (const b of vivos(S.baixas)) if (tp[b.ref]) s[b.contaId] = (s[b.contaId] || 0) + (tp[b.ref] === 'receber' ? 1 : -1) * caixaBaixa(b);
+    for (const b of vivos(S.baixas)) if (tp[b.ref] && b.contaId !== 'transito') s[b.contaId] = (s[b.contaId] || 0) + (tp[b.ref] === 'receber' ? 1 : -1) * caixaBaixa(b);
     for (const k in s) s[k] = r2(s[k]);
     return { porConta: s, total: r2(soma(Object.values(s), x => x)) };
   }
@@ -122,7 +122,7 @@ const Core = (() => {
     }
     const real = [];
     for (let i = meses - 1; i >= 0; i--) {
-      const m = maisMeses(m0 + '-01', -i).slice(0, 7), bs = vivos(S.baixas).filter(b => b.data.slice(0, 7) === m && tp[b.ref]);
+      const m = maisMeses(m0 + '-01', -i).slice(0, 7), bs = vivos(S.baixas).filter(b => b.contaId !== 'transito' && b.data.slice(0, 7) === m && tp[b.ref]);
       real.push({ mes: m, ent: r2(soma(bs.filter(b => tp[b.ref] === 'receber'), caixaBaixa)), sai: r2(soma(bs.filter(b => tp[b.ref] === 'pagar'), caixaBaixa)) });
     }
     return { previsto: out, realizado: real };
@@ -150,16 +150,51 @@ const Core = (() => {
     const real = horas >= 20 && diesel + manut > 0, op = real ? (diesel + manut) / horas : +m.custoHora || (horas > 0 ? (diesel + manut) / horas : 0);
     return { horas, diesel, manut, litros, op, dep, total: op + dep, lh: horas ? litros / horas : 0, estimado: !real, horimetro: L.length ? Math.max(...L.map(x => x.h)) : null };
   }
-  function manutencoesDevidas(S, hoje) {
+  function revisoes(S, hoje) {
     const out = [];
     for (const m of vivos(S.maquinas)) for (const p of m.planos || []) {
       const L = leituras(S, m), h = L.length ? Math.max(...L.map(x => x.h)) : 0;
       const ult = vivos(S.manutencoes).filter(x => x.maquinaId === m.id && x.plano === p.nome).sort((a, b) => a.data < b.data ? 1 : -1)[0];
       const h0 = ult ? +ult.horimetro || 0 : +m.horimetro || 0, d0 = ult ? ult.data : m.horimetroData || hoje;
-      const fh = p.cadaHoras ? h0 + +p.cadaHoras - h : null, fd = p.cadaMeses ? dia(maisMeses(d0, +p.cadaMeses)) - dia(hoje) : null;
-      if ((fh != null && fh <= p.cadaHoras * .1) || (fd != null && fd <= 15)) out.push({ m, p, fh, fd, vencida: (fh != null && fh < 0) || (fd != null && fd < 0) });
+      const data = p.cadaMeses ? maisMeses(d0, +p.cadaMeses) : '', fh = p.cadaHoras ? h0 + +p.cadaHoras - h : null, fd = data ? dia(data) - dia(hoje) : null;
+      out.push({ m, p, fh, fd, data: ult || m.horimetroData ? data : '', perto: (fh != null && fh <= p.cadaHoras * .1) || (fd != null && fd <= 15), vencida: (fh != null && fh < 0) || (fd != null && fd < 0) });
     }
     return out;
+  }
+  const manutencoesDevidas = (S, hoje) => revisoes(S, hoje).filter(x => x.perto);
+
+  /* ---------- acerto do funcionário ---------- */
+  /* vale, empréstimo e INSS retido saem do que ele recebe, mas continuam sendo custo; falta reduz o custo */
+  function acerto(f) {
+    const n = k => +f[k] || 0, bruto = r2(n('salario') + n('extras') - n('faltas')), guia = r2(n('encargos') + n('inss'));
+    return { bruto, guia, liquido: r2(bruto - n('vale') - n('emp') - n('inss')), custo: r2(bruto + n('encargos')) };
+  }
+  /* partes em % pela área; a última fecha em 100 */
+  function partesArea(ls) {
+    const t = soma(ls, l => l.area); let resto = 100;
+    return t ? ls.map((l, i) => { const pct = i === ls.length - 1 ? r2(resto) : r2(l.area / t * 100); resto -= pct; return { lavouraId: l.id, pct }; }) : [];
+  }
+
+  /* ---------- o que ficou faltando em uma atividade ---------- */
+  const COM_INSUMO = ['Plantio', 'Adubação', 'Fertirrigação', 'Pulverização', 'Quimigação'];
+  function pendencias(S, E, a, nova) {
+    const o = [], nm = id => (S.itens || []).find(i => i.id === id)?.nome || 'insumo', ins = a.insumos || [], pr = new Set();
+    if (a.maquinaId && !(+a.horas > 0)) o.push('horas da máquina');
+    if (COM_INSUMO.includes(a.tipo) && !ins.length) o.push('insumos aplicados');
+    ins.forEach((i, n) => {
+      if (!i.itemId) return; if (!(+i.qtd > 0)) return o.push('quantidade de ' + nm(i.itemId));
+      const g = !nova && (E.saida[a.id] || []).find(q => q.n === n); if (nova ? !(E.itens[i.itemId]?.medio > 0) : g?.semPreco && !(g.valor > 0)) pr.add('preço de ' + nm(i.itemId));
+    });
+    return [...o, ...pr];
+  }
+
+  /* a mesma atividade em outra lavoura, com quantidades e horas na proporção da área */
+  function copiaAtividade(S, a, para, area, data) {
+    const k = +a.area > 0 ? area / a.area : 1, q4 = x => Math.round(x * 1e4) / 1e4, tal = (S.talhoes || []).find(t => t.id === para.talhaoId), seco = !!tal && !tal.irrigado;
+    if (seco && a.tipo === 'Irrigação') throw Error('Esta área é de sequeiro: não dá para copiar uma irrigação.');
+    const troca = seco && { 'Fertirrigação': 'Adubação', 'Quimigação': 'Pulverização' }[a.tipo], tipo = troca || a.tipo;
+    return { lavouraId: para.id, tipo, etapa: troca ? etapaDe(tipo, para) : secao(para, a.etapa || etapaDe(tipo, para)), titulo: a.titulo || '', data, area, operador: a.operador || '', obs: a.obs || '', ...(troca ? {} : { maquinaId: a.maquinaId || '', horas: +a.horas > 0 ? r2(a.horas * k) : '', ...(seco ? {} : { mm: a.mm ?? '', kwh: +a.kwh > 0 ? r2(a.kwh * k) : '' }) }),
+      insumos: (a.insumos || []).map(i => ({ itemId: i.itemId, classe: i.classe || '', qtd: +i.qtd > 0 ? q4(i.qtd * k) : '', dose: +i.qtd > 0 && +a.area > 0 ? q4(i.qtd / a.area) : i.dose ?? '' })) };
   }
 
   /* ---------- colheita ---------- */
@@ -200,11 +235,12 @@ const Core = (() => {
       if (l.tipo === 'receita') continue;
       const v = +l.valor, [a, b] = mes(l.data), cat = CATS_COE.includes(l.categoria) ? l.categoria : 'Despesas gerais';
       if (l.centro === 'lavoura') put(l.lavouraId, cat, v, l.id);
+      else if (l.centro === 'divide') { for (const p of l.div || []) { const x = v * (+p.pct || 0) / 100; if (p.lavouraId && p.lavouraId !== '_pec') put(p.lavouraId, cat, x, l.id); else if (x) sobra.push({ valor: x, ref: l.id }); } }
       else if (l.centro === 'pivo') {
         const at = ativ(a, b), por = f => irr.map(x => [x.id, soma(at.filter(q => q.lavouraId === x.id), f)]);
         divide(v, 'Energia', por(q => q.kwh), l.id) || divide(v, 'Energia', por(q => (q.mm || 0) * (q.area || 0)), l.id) || divide(v, 'Energia', irr.map(x => [x.id, ocup(x, a, b)]), l.id) || sobra.push({ valor: v, ref: l.id });
       } else if (l.centro === 'mao') {
-        const cap = +cfg.horasMes || 220, at = ativ(a, b).filter(q => q.horas > 0), hs = soma(at, q => q.horas), usado = v * Math.min(1, hs / cap);
+        const cap = +l.folha?.horas || +cfg.horasMes || 220, tds = ativ(a, b).filter(q => q.horas > 0), quem = l.folha ? norm((S.pessoas || []).find(p => p.id === l.pessoaId)?.nome).split(' ')[0] : '', dele = quem ? tds.filter(q => norm(q.operador).split(' ')[0] === quem) : [], at = dele.length ? dele : tds, hs = soma(at, q => q.horas), usado = v * Math.min(1, hs / cap);
         divide(usado, 'Mão de obra', lavs.map(x => [x.id, soma(at.filter(q => q.lavouraId === x.id), q => q.horas)]), l.id);
         if (v - usado > .004) geral(v - usado, 'Mão de obra', a, b, l.id);
       } else if (l.centro === 'geral') geral(v, cat, a, b, l.id);
@@ -224,8 +260,8 @@ const Core = (() => {
     }
     for (const x of R.out[lav.id] || []) {
       const l = S.lancamentos.find(q => q.id === x.ref); if (!l) continue;
-      const dir = l.centro === 'lavoura', cat = l.centro === 'pivo' ? 'Energia' : l.centro === 'mao' ? 'Pessoal fixo' : dir ? l.categoria : 'Outros', sec = dir && l.etapa ? secao(lav, l.etapa) : secLanc(cat, lav);
-      out.push({ secao: sec, classe: cat === 'Serviços' && sec === SECOES[5] ? 'Colheita' : (LANC[cat] || ['Outros'])[0], desc: l.descricao, un: dir ? l.un || 'R$' : 'rateio', qtd: dir ? +l.qtd || (l.un ? 0 : 1) : 1, valor: x.valor, orcId: dir ? l.orcId : null, data: l.data, ref: 'lancamentos:' + l.id, obs: l.obs || '' });
+      const dir = l.centro === 'lavoura', cat = l.centro === 'pivo' ? 'Energia' : l.centro === 'mao' ? 'Pessoal fixo' : dir || l.centro === 'divide' ? l.categoria : 'Outros', sec = dir && l.etapa ? secao(lav, l.etapa) : secLanc(cat, lav);
+      out.push({ secao: sec, classe: cat === 'Serviços' && sec === SECOES[5] ? 'Colheita' : (LANC[cat] || ['Outros'])[0], desc: l.descricao, un: l.folha ? 'mês' : dir ? l.un || 'R$' : 'rateio', qtd: l.folha ? (l.valor ? x.valor / l.valor : 0) : dir ? +l.qtd || (l.un ? 0 : 1) : 1, valor: x.valor, folha: !!l.folha, orcId: dir ? l.orcId : null, data: l.data, ref: 'lancamentos:' + l.id, obs: l.obs || '' });
     }
     return out;
   }
@@ -264,7 +300,7 @@ const Core = (() => {
     const P = orcado(S, lav), L = k.linhas || [], aR = +lav.area || 0, aP = +lav.areaPlan || aR, por = new Map(P.map(p => [p.id, []])), soltas = [];
     for (const l of L) if (l.orcId && por.has(l.orcId)) por.get(l.orcId).push(l); else soltas.push(l);
     const livres = [];
-    for (const l of soltas) { const p = P.find(p => !por.get(p.id).length && p.secao === l.secao && p.un === l.un && (l.itemId ? p.itemId === l.itemId : l.classe !== 'Operação de trator' && norm(p.desc) === norm(l.desc))); p ? por.get(p.id).push(l) : livres.push(l); }
+    for (const l of soltas) { const fo = l.folha && P.find(p => p.classe === 'Pessoal fixo' && p.un === 'mês'); if (fo) { por.get(fo.id).push(l); continue; } const p = P.find(p => !por.get(p.id).length && p.secao === l.secao && p.un === l.un && (l.itemId ? p.itemId === l.itemId : l.classe !== 'Operação de trator' && norm(p.desc) === norm(l.desc))); p ? por.get(p.id).push(l) : livres.push(l); }
     const mk = (p, ls) => { const q = soma(ls, l => l.qtd), v = soma(ls, l => l.valor), b = p || ls[0]; return { id: p?.id, secao: b.secao, desc: b.desc, classe: b.classe, un: b.un, data: ls[0]?.data || b.data || '', op: p?.op, obs: p?.obs || '', ls, semPreco: ls.some(l => l.semPreco), naoOrcada: !p, rateioR: ls[0]?.rateio || [], rateioP: p?.rateio || [], ordem: p ? p.ordem || 0 : null, r: { qtd: q, dose: aR ? q / aR : 0, unit: q ? v / q : 0, ha: aR ? v / aR : 0, total: v }, p: p ? { qtd: p.qtd, dose: aP ? p.qtd / aP : 0, unit: p.unit, ha: aP ? p.valor / aP : 0, total: p.valor } : { qtd: 0, dose: 0, unit: 0, ha: 0, total: 0 } }; };
     const rows = [...P.map(p => mk(p, por.get(p.id))), ...livres.map(l => mk(null, [l]))];
     const secoes = mod(lav).secoes.map(nome => { const rs = rows.filter(r => r.secao === nome).sort((a, b) => a.ordem != null && b.ordem != null ? a.ordem - b.ordem : a.data < b.data ? -1 : a.data > b.data ? 1 : 0); return { nome, rows: rs, r: soma(rs, x => x.r.total), p: soma(rs, x => x.p.total) }; }).filter(s => s.rows.length);
@@ -378,6 +414,6 @@ const Core = (() => {
     }
     return r2(v);
   };
-  return { semDataPg, perdaDe, SECOES, MODELOS, mod, secao, lerCancelamento, CLASSES, CLASSES_LINHA, DEFENSIVOS, CAT, LANC, secLanc, etapaDe, classeItem, secInsumo, horaTrator, linhas, porCategoria, orcado, planilha, CATS_COE, CATS_LANC, r2, vivos, soma, dia, maisDias, maisMeses, estoque, titulos, valorEntrega, caixaBaixa, saldos, fluxo, leituras, depHora, horaMaquina, manutencoesDevidas, liquido, graos, rateios, custo, resultado, alertasAtividade, carencia, parcelar, lerNFe, fatorEmbalagem, lerOFX, conciliar, livroCaixa, receitaBruta };
+  return { norm, revisoes, acerto, partesArea, pendencias, copiaAtividade, semDataPg, perdaDe, SECOES, MODELOS, mod, secao, lerCancelamento, CLASSES, CLASSES_LINHA, DEFENSIVOS, CAT, LANC, secLanc, etapaDe, classeItem, secInsumo, horaTrator, linhas, porCategoria, orcado, planilha, CATS_COE, CATS_LANC, r2, vivos, soma, dia, maisDias, maisMeses, estoque, titulos, valorEntrega, caixaBaixa, saldos, fluxo, leituras, depHora, horaMaquina, manutencoesDevidas, liquido, graos, rateios, custo, resultado, alertasAtividade, carencia, parcelar, lerNFe, fatorEmbalagem, lerOFX, conciliar, livroCaixa, receitaBruta };
 })();
 if (typeof module !== 'undefined') module.exports = Core;

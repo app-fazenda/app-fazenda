@@ -37,11 +37,11 @@
     return Object.entries(por).sort((a, b) => b[1] - a[1])[0]?.[0] || '2.01.014';
   }
   function contaAuto(S, classe, l, o) {
-    const lv = (S.lavouras || []).find(x => x.id === o.lavouraId);
+    const mai = o.centro === 'divide' ? [...(o.div || [])].sort((a, b) => b.pct - a.pct)[0]?.lavouraId : o.lavouraId, lv = (S.lavouras || []).find(x => x.id === mai);
     if (l.receita) return l.col === 'vendas' ? '1.01.' + (cult(lv) || '006') : l.categoria === 'Venda de gado' || o.centro === 'pecuaria' ? '1.15.001' : l.categoria === 'Máquina ou benfeitoria' ? '1.25.004' : '1.01.006';
     if (l.col === 'compras') return contaCompra(S, classe, o);
     if (l.col !== 'lancamentos') return '2.01.014';
-    if (o.centro === 'pecuaria') return '2.21.001'; if (l.categoria === 'Máquina ou benfeitoria') return '2.03.002';
+    if (l.categoria === 'Pessoal fixo') return '2.01.014'; if (o.centro === 'pecuaria' || mai === '_pec') return '2.21.001'; if (l.categoria === 'Máquina ou benfeitoria') return '2.03.002';
     return lv && ['Colheita', 'Máquina terceirizada', 'Serviços', 'Frete', 'Lona'].includes(l.categoria) ? custo(lv) : '2.01.014';
   }
   const temNota = (col, o, ent) => col === 'vendas' ? !!String(ent?.nf || '').trim() : col === 'compras' ? !!(o.chave || String(o.numero || '').trim()) : !!String(o.numero || '').trim() && !['3', '4', '5', '6'].includes(String(o.tipoDoc || ''));
